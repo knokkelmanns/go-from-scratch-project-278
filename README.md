@@ -5,6 +5,8 @@
 
 Спроектируйте приложение для удобных ссылок
 
+Приложение: https://go-from-scratch-project-278-cxro.onrender.com
+
 Учебный проект Хекслета: https://ru.hexlet.io/programs/go-from-scratch
 
 
