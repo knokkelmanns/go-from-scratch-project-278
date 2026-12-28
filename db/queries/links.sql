@@ -1,5 +1,8 @@
 -- name: ListLinks :many
-SELECT * FROM links ORDER BY id;
+SELECT * FROM links ORDER BY id LIMIT $1 OFFSET $2;
+
+-- name: CountLinks :one
+SELECT count(*) FROM links;
 
 -- name: GetLink :one
 SELECT * FROM links WHERE id = $1;

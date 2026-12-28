@@ -3,8 +3,10 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -111,6 +113,53 @@ func TestListLinks(t *testing.T) {
 	assertBody(t, request(t, router, "GET", "/api/links", "", http.StatusOK), "["+exmplLink+"]")
 }
 
+func TestListLinksPagination(t *testing.T) {
+	router := newTestRouter(t)
+	for i := 1; i <= 11; i++ {
+		body := fmt.Sprintf(`{"original_url":"https://example.com","short_name":"link%d"}`, i)
+		request(t, router, "POST", "/api/links", body, http.StatusCreated)
+	}
+
+	tests := []struct {
+		query           string
+		contentRange    string
+		firstID, lastID int64
+	}{
+		{"", "links 0-11/11", 1, 11},
+		{"?range=[0,10]", "links 0-10/11", 1, 10},
+		{"?range=" + url.QueryEscape("[5, 10]"), "links 5-10/11", 6, 10},
+		{"?range=[10,20]", "links 10-11/11", 11, 11},
+		{"?range=[20,30]", "links 20-20/11", 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest("GET", "/api/links"+tt.query, nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, body %s", w.Code, w.Body)
+			}
+			if got := w.Header().Get("Content-Range"); got != tt.contentRange {
+				t.Errorf("Content-Range = %q, want %q", got, tt.contentRange)
+			}
+
+			var links []linkResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &links); err != nil {
+				t.Fatal(err)
+			}
+			wantLen := 0
+			if tt.firstID != 0 {
+				wantLen = int(tt.lastID - tt.firstID + 1)
+			}
+			if len(links) != wantLen {
+				t.Fatalf("got %d links, want %d", len(links), wantLen)
+			}
+			if wantLen > 0 && (links[0].ID != tt.firstID || links[wantLen-1].ID != tt.lastID) {
+				t.Errorf("ids = %d..%d, want %d..%d", links[0].ID, links[wantLen-1].ID, tt.firstID, tt.lastID)
+			}
+		})
+	}
+}
+
 func TestGetLink(t *testing.T) {
 	router := newTestRouter(t)
 	request(t, router, "POST", "/api/links", exmplBody, http.StatusCreated)
@@ -155,6 +204,9 @@ func TestInvalidRequests(t *testing.T) {
 	router := setupRouter(nil, "")
 	request(t, router, "GET", "/api/links/abc", "", http.StatusBadRequest)
 	request(t, router, "PUT", "/api/links/1", `{"original_url":"https://example.com"}`, http.StatusBadRequest)
+	for _, r := range []string{"", "abc", "[1]", "[1,2,3]", "[-1,5]", "[10,5]"} {
+		request(t, router, "GET", "/api/links?range="+r, "", http.StatusBadRequest)
+	}
 	for _, body := range []string{`not json`, `{}`} {
 		request(t, router, "POST", "/api/links", body, http.StatusBadRequest)
 		request(t, router, "PUT", "/api/links/1", body, http.StatusBadRequest)

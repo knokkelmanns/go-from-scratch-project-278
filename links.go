@@ -3,8 +3,11 @@ package main
 import (
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -45,7 +48,17 @@ func (h *linkHandler) register(router *gin.Engine) {
 }
 
 func (h *linkHandler) list(c *gin.Context) {
-	links, err := h.queries.ListLinks(c.Request.Context())
+	start, end, ok := parseRange(c)
+	if !ok {
+		return
+	}
+
+	total, err := h.queries.CountLinks(c.Request.Context())
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	links, err := h.queries.ListLinks(c.Request.Context(), db.ListLinksParams{Limit: end - start, Offset: start})
 	if err != nil {
 		respondError(c, err)
 		return
@@ -55,6 +68,7 @@ func (h *linkHandler) list(c *gin.Context) {
 	for i, link := range links {
 		response[i] = h.toResponse(link)
 	}
+	c.Header("Content-Range", fmt.Sprintf("links %d-%d/%d", start, int(start)+len(links), total))
 	c.JSON(http.StatusOK, response)
 }
 
@@ -146,6 +160,20 @@ func (h *linkHandler) toResponse(link db.Link) linkResponse {
 		ShortName:   link.ShortName,
 		ShortURL:    strings.TrimRight(h.baseURL, "/") + "/r/" + link.ShortName,
 	}
+}
+
+// parseRange reads ?range=[start,end], end is exclusive. Without it all links are returned.
+func parseRange(c *gin.Context) (start, end int32, ok bool) {
+	raw, exists := c.GetQuery("range")
+	if !exists {
+		return 0, math.MaxInt32, true
+	}
+	var bounds []int32
+	if err := json.Unmarshal([]byte(raw), &bounds); err != nil || len(bounds) != 2 || bounds[0] < 0 || bounds[1] < bounds[0] {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "range must look like [0,10]"})
+		return 0, 0, false
+	}
+	return bounds[0], bounds[1], true
 }
 
 func parseID(c *gin.Context) (int64, bool) {
