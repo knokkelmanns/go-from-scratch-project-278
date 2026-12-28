@@ -13,7 +13,7 @@ func TestPing(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/ping", nil)
 
-	setupRouter().ServeHTTP(w, req)
+	setupRouter(nil, "").ServeHTTP(w, req)
 
 	if w.Code != http.StatusOK {
 		t.Errorf("status = %d, want %d", w.Code, http.StatusOK)
@@ -29,7 +29,7 @@ func TestPanicIsReportedToSentry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	router := setupRouter()
+	router := setupRouter(nil, "")
 	router.GET("/panic", func(*gin.Context) { panic("test error") })
 
 	w := httptest.NewRecorder()

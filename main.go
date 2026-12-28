@@ -1,6 +1,8 @@
 package main
 
 import (
+	"cmp"
+	"database/sql"
 	"log"
 	"net/http"
 	"os"
@@ -8,15 +10,25 @@ import (
 	"github.com/getsentry/sentry-go"
 	sentrygin "github.com/getsentry/sentry-go/gin"
 	"github.com/gin-gonic/gin"
+	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/knokkelmanns/go-from-scratch-project-278/internal/db"
 )
 
-func setupRouter() *gin.Engine {
+func setupRouter(queries *db.Queries, baseURL string) *gin.Engine {
 	router := gin.Default() // includes Logger and Recovery middleware
 	// Repanic lets gin.Recovery respond with 500 after the panic is reported
 	router.Use(sentrygin.New(sentrygin.Options{Repanic: true}))
 
 	router.GET("/ping", func(c *gin.Context) {
 		c.String(http.StatusOK, "pong")
+	})
+
+	links := linkHandler{queries: queries, baseURL: baseURL}
+	links.register(router)
+
+	router.NoRoute(func(c *gin.Context) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 	})
 
 	return router
@@ -28,7 +40,17 @@ func main() {
 		log.Printf("sentry init: %v", err)
 	}
 
-	if err := setupRouter().Run(":8080"); err != nil {
+	databaseURL := os.Getenv("DATABASE_URL")
+	if databaseURL == "" {
+		log.Fatal("DATABASE_URL is not set")
+	}
+	conn, err := sql.Open("pgx", databaseURL)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	baseURL := cmp.Or(os.Getenv("BASE_URL"), "http://localhost:8080")
+	if err := setupRouter(db.New(conn), baseURL).Run(":8080"); err != nil {
 		log.Fatal(err)
 	}
 }
