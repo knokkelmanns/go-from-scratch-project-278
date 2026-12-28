@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -119,7 +120,7 @@ func TestOriginalURLWithoutScheme(t *testing.T) {
 		{"example.com/?next=http://a.b", "https://example.com/?next=http://a.b"},
 		{"http://example.com", "http://example.com"},
 	} {
-		body := fmt.Sprintf(`{"original_url":%q,"short_name":"n%d"}`, tt.url, i)
+		body := fmt.Sprintf(`{"original_url":%q,"short_name":"name%d"}`, tt.url, i)
 		created := request(t, router, "POST", "/api/links", body, http.StatusCreated)
 		updated := request(t, router, "PUT", fmt.Sprintf("/api/links/%d", i+1), body, http.StatusOK)
 		for _, response := range []string{created, updated} {
@@ -200,6 +201,9 @@ func TestUpdateLink(t *testing.T) {
 	got := request(t, router, "PUT", "/api/links/1", `{"original_url":"https://example.org","short_name":"new"}`, http.StatusOK)
 	assertBody(t, got, want)
 	assertBody(t, request(t, router, "GET", "/api/links/1", "", http.StatusOK), want)
+
+	got = request(t, router, "PUT", "/api/links/1", `{"original_url":"https://example.org"}`, http.StatusOK)
+	assertBody(t, got, want)
 }
 
 func TestDeleteLink(t *testing.T) {
@@ -211,11 +215,13 @@ func TestDeleteLink(t *testing.T) {
 
 func TestShortNameConflict(t *testing.T) {
 	router := newTestRouter(t)
+	const want = `{"errors":{"short_name":"short name already in use"}}`
 	request(t, router, "POST", "/api/links", exmplBody, http.StatusCreated)
-	request(t, router, "POST", "/api/links", exmplBody, http.StatusConflict)
+	assertBody(t, request(t, router, "POST", "/api/links", exmplBody, http.StatusUnprocessableEntity), want)
 
-	request(t, router, "POST", "/api/links", `{"original_url":"https://example.com","short_name":"other"}`, http.StatusCreated)
-	request(t, router, "PUT", "/api/links/1", `{"original_url":"https://example.com","short_name":"other"}`, http.StatusConflict)
+	other := `{"original_url":"https://example.com","short_name":"other"}`
+	request(t, router, "POST", "/api/links", other, http.StatusCreated)
+	assertBody(t, request(t, router, "PUT", "/api/links/1", other, http.StatusUnprocessableEntity), want)
 }
 
 func TestNotFound(t *testing.T) {
@@ -229,19 +235,53 @@ func TestNotFound(t *testing.T) {
 func TestInvalidRequests(t *testing.T) {
 	router := setupRouter(nil, "")
 	request(t, router, "GET", "/api/links/abc", "", http.StatusBadRequest)
-	request(t, router, "PUT", "/api/links/1", `{"original_url":"https://example.com"}`, http.StatusBadRequest)
 	for _, r := range []string{"", "abc", "[1]", "[1,2,3]", "[-1,5]", "[10,5]"} {
 		request(t, router, "GET", "/api/links?range="+r, "", http.StatusBadRequest)
 	}
-	for _, body := range []string{
-		`not json`,
-		`{}`,
-		`{"original_url":"/path","short_name":"a"}`,
-		`{"original_url":"ftp://example.com","short_name":"a"}`,
-		`{"original_url":"https://","short_name":"a"}`,
-		`{"original_url":"javascript:alert(1)","short_name":"a"}`,
-	} {
-		request(t, router, "POST", "/api/links", body, http.StatusBadRequest)
-		request(t, router, "PUT", "/api/links/1", body, http.StatusBadRequest)
+	for _, body := range []string{"", "not json", `{"original_url":1}`} {
+		assertBody(t, request(t, router, "POST", "/api/links", body, http.StatusBadRequest), `{"error":"invalid request"}`)
+		assertBody(t, request(t, router, "PUT", "/api/links/1", body, http.StatusBadRequest), `{"error":"invalid request"}`)
+	}
+}
+
+func TestValidation(t *testing.T) {
+	router := setupRouter(nil, "")
+	message := func(field, tag string) string {
+		return fmt.Sprintf("Key: 'createLinkPayload.%s' Error:Field validation for '%s' failed on the '%s' tag", field, field, tag)
+	}
+	tests := []struct {
+		url, name string
+		want      map[string]string
+	}{
+		{"", "", map[string]string{"original_url": message("original_url", "required")}},
+		{"invalid-url", "", map[string]string{"original_url": message("original_url", "url")}},
+		{"/path", "", map[string]string{"original_url": message("original_url", "url")}},
+		{"https://", "", map[string]string{"original_url": message("original_url", "url")}},
+		{"javascript:alert(1)", "", map[string]string{"original_url": message("original_url", "http_url")}},
+		{"https://example.com", "ab", map[string]string{"short_name": message("short_name", "min")}},
+		{"https://example.com", strings.Repeat("a", 33), map[string]string{"short_name": message("short_name", "max")}},
+		{"", "ab", map[string]string{
+			"original_url": message("original_url", "required"),
+			"short_name":   message("short_name", "min"),
+		}},
+	}
+	for _, tt := range tests {
+		body := fmt.Sprintf(`{"original_url":%q,"short_name":%q}`, tt.url, tt.name)
+		for method, path := range map[string]string{"POST": "/api/links", "PUT": "/api/links/1"} {
+			var got struct{ Errors map[string]string }
+			if err := json.Unmarshal([]byte(request(t, router, method, path, body, http.StatusUnprocessableEntity)), &got); err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(got.Errors, tt.want) {
+				t.Errorf("%s %s: errors = %v, want %v", method, body, got.Errors, tt.want)
+			}
+		}
+	}
+}
+
+func TestShortNameLengthBounds(t *testing.T) {
+	router := newTestRouter(t)
+	for _, name := range []string{"abc", strings.Repeat("a", 32)} {
+		request(t, router, "POST", "/api/links", fmt.Sprintf(`{"original_url":"https://example.com","short_name":%q}`, name), http.StatusCreated)
 	}
 }

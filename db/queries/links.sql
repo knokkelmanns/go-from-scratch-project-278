@@ -15,7 +15,7 @@ INSERT INTO links (original_url, short_name) VALUES ($1, $2) RETURNING *;
 
 -- name: UpdateLink :one
 UPDATE links
-SET original_url = $2, short_name = $3
+SET original_url = $2, short_name = COALESCE(NULLIF(sqlc.arg(short_name)::text, ''), short_name)
 WHERE id = $1
 RETURNING *;
 
