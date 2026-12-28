@@ -17,15 +17,18 @@ import (
 )
 
 func setupRouter(queries *db.Queries, baseURL string) *gin.Engine {
-	router := gin.Default() // includes Logger and Recovery middleware
-	// Repanic lets gin.Recovery respond with 500 after the panic is reported
+	router := gin.Default()
+	router.TrustedPlatform = gin.PlatformCloudflare
+	if err := router.SetTrustedProxies([]string{"127.0.0.1", "::1"}); err != nil {
+		log.Fatal(err)
+	}
 	router.Use(sentrygin.New(sentrygin.Options{Repanic: true}))
 
 	router.Use(cors.New(cors.Config{
 		AllowOrigins:  []string{"http://localhost:5173"},
 		AllowMethods:  []string{"GET", "POST", "PUT", "DELETE"},
 		AllowHeaders:  []string{"Content-Type", "Range"},
-		ExposeHeaders: []string{"Content-Range"}, // the frontend reads the total from it
+		ExposeHeaders: []string{"Content-Range"},
 	}))
 
 	router.GET("/ping", func(c *gin.Context) {
@@ -34,6 +37,8 @@ func setupRouter(queries *db.Queries, baseURL string) *gin.Engine {
 
 	links := linkHandler{queries: queries, baseURL: baseURL}
 	links.register(router)
+	visits := linkVisitHandler{queries: queries}
+	visits.register(router)
 
 	router.NoRoute(func(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
@@ -43,7 +48,6 @@ func setupRouter(queries *db.Queries, baseURL string) *gin.Engine {
 }
 
 func main() {
-	// An empty DSN disables sending, so local runs need no Sentry project
 	if err := sentry.Init(sentry.ClientOptions{Dsn: os.Getenv("SENTRY_DSN")}); err != nil {
 		log.Printf("sentry init: %v", err)
 	}

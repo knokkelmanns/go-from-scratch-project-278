@@ -19,8 +19,13 @@ import (
 	"github.com/knokkelmanns/go-from-scratch-project-278/internal/db"
 )
 
-// newTestRouter migrates a throwaway schema, so existing data is never touched.
 func newTestRouter(t *testing.T) *gin.Engine {
+	t.Helper()
+	router, _ := newTestRouterWithDB(t)
+	return router
+}
+
+func newTestRouterWithDB(t *testing.T) (*gin.Engine, *sql.DB) {
 	t.Helper()
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
@@ -47,7 +52,7 @@ func newTestRouter(t *testing.T) *gin.Engine {
 	})
 
 	migrate(t, conn)
-	return setupRouter(db.New(conn), "https://short.io/")
+	return setupRouter(db.New(conn), "https://short.io/"), conn
 }
 
 func migrate(t *testing.T, conn *sql.DB) {
@@ -103,6 +108,25 @@ func TestCreateLinkGeneratesShortName(t *testing.T) {
 	}
 	if len(names) != 2 {
 		t.Errorf("generated names are not unique: %v", names)
+	}
+}
+
+func TestOriginalURLWithoutScheme(t *testing.T) {
+	router := newTestRouter(t)
+	for i, tt := range []struct{ url, want string }{
+		{"example.com", "https://example.com"},
+		{"localhost:8080/ping", "https://localhost:8080/ping"},
+		{"example.com/?next=http://a.b", "https://example.com/?next=http://a.b"},
+		{"http://example.com", "http://example.com"},
+	} {
+		body := fmt.Sprintf(`{"original_url":%q,"short_name":"n%d"}`, tt.url, i)
+		created := request(t, router, "POST", "/api/links", body, http.StatusCreated)
+		updated := request(t, router, "PUT", fmt.Sprintf("/api/links/%d", i+1), body, http.StatusOK)
+		for _, response := range []string{created, updated} {
+			if !strings.Contains(response, fmt.Sprintf(`"original_url":%q`, tt.want)) {
+				t.Errorf("%s: response %s, want original_url %s", tt.url, response, tt.want)
+			}
+		}
 	}
 }
 
@@ -209,7 +233,14 @@ func TestInvalidRequests(t *testing.T) {
 	for _, r := range []string{"", "abc", "[1]", "[1,2,3]", "[-1,5]", "[10,5]"} {
 		request(t, router, "GET", "/api/links?range="+r, "", http.StatusBadRequest)
 	}
-	for _, body := range []string{`not json`, `{}`} {
+	for _, body := range []string{
+		`not json`,
+		`{}`,
+		`{"original_url":"/path","short_name":"a"}`,
+		`{"original_url":"ftp://example.com","short_name":"a"}`,
+		`{"original_url":"https://","short_name":"a"}`,
+		`{"original_url":"javascript:alert(1)","short_name":"a"}`,
+	} {
 		request(t, router, "POST", "/api/links", body, http.StatusBadRequest)
 		request(t, router, "PUT", "/api/links/1", body, http.StatusBadRequest)
 	}

@@ -27,7 +27,6 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v7
-      # setup-go caches GOMODCACHE and GOCACHE by default
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod

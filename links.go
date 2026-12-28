@@ -9,6 +9,8 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -20,6 +22,8 @@ import (
 )
 
 const uniqueViolation = "23505"
+
+var schemeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 
 type linkRequest struct {
 	OriginalURL string `json:"original_url" binding:"required"`
@@ -48,7 +52,7 @@ func (h *linkHandler) register(router *gin.Engine) {
 }
 
 func (h *linkHandler) list(c *gin.Context) {
-	start, end, ok := parseRange(c)
+	limit, offset, ok := parseRange(c)
 	if !ok {
 		return
 	}
@@ -58,10 +62,7 @@ func (h *linkHandler) list(c *gin.Context) {
 		respondError(c, err)
 		return
 	}
-	links, err := h.queries.ListLinks(c.Request.Context(), db.ListLinksParams{
-		Limit:  min(end-start, math.MaxInt32-1) + 1, // end is inclusive
-		Offset: start,
-	})
+	links, err := h.queries.ListLinks(c.Request.Context(), db.ListLinksParams{Limit: limit, Offset: offset})
 	if err != nil {
 		respondError(c, err)
 		return
@@ -71,11 +72,7 @@ func (h *linkHandler) list(c *gin.Context) {
 	for i, link := range links {
 		response[i] = h.toResponse(link)
 	}
-	bounds := "*" // RFC 9110: no records in the requested range
-	if len(links) > 0 {
-		bounds = fmt.Sprintf("%d-%d", start, int(start)+len(links)-1)
-	}
-	c.Header("Content-Range", fmt.Sprintf("links %s/%d", bounds, total))
+	setContentRange(c, "links", offset, len(links), total)
 	c.JSON(http.StatusOK, response)
 }
 
@@ -90,7 +87,6 @@ func (h *linkHandler) create(c *gin.Context) {
 		params.ShortName = generateShortName()
 	}
 	link, err := h.queries.CreateLink(c.Request.Context(), params)
-	// A generated name may collide with an existing one, the client is not at fault
 	for i := 0; i < 3 && req.ShortName == "" && isUniqueViolation(err); i++ {
 		params.ShortName = generateShortName()
 		link, err = h.queries.CreateLink(c.Request.Context(), params)
@@ -169,18 +165,25 @@ func (h *linkHandler) toResponse(link db.Link) linkResponse {
 	}
 }
 
-// parseRange reads ?range=[start,end], end is inclusive. Without it all links are returned.
-func parseRange(c *gin.Context) (start, end int32, ok bool) {
+func parseRange(c *gin.Context) (limit, offset int32, ok bool) {
 	raw, exists := c.GetQuery("range")
 	if !exists {
-		return 0, math.MaxInt32, true
+		return math.MaxInt32, 0, true
 	}
 	var bounds []int32
 	if err := json.Unmarshal([]byte(raw), &bounds); err != nil || len(bounds) != 2 || bounds[0] < 0 || bounds[1] < bounds[0] {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "range must look like [0,9]"})
 		return 0, 0, false
 	}
-	return bounds[0], bounds[1], true
+	return min(bounds[1]-bounds[0], math.MaxInt32-1) + 1, bounds[0], true
+}
+
+func setContentRange(c *gin.Context, unit string, offset int32, count int, total int64) {
+	bounds := "*"
+	if count > 0 {
+		bounds = fmt.Sprintf("%d-%d", offset, int(offset)+count-1)
+	}
+	c.Header("Content-Range", fmt.Sprintf("%s %s/%d", unit, bounds, total))
 }
 
 func parseID(c *gin.Context) (int64, bool) {
@@ -196,6 +199,14 @@ func bindLink(c *gin.Context) (linkRequest, bool) {
 	var req linkRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "body must be JSON with original_url"})
+		return req, false
+	}
+	if !schemeRe.MatchString(req.OriginalURL) {
+		req.OriginalURL = "https://" + req.OriginalURL
+	}
+	u, err := url.Parse(req.OriginalURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "original_url must be a valid http(s) URL"})
 		return req, false
 	}
 	return req, true
@@ -217,8 +228,12 @@ func respondError(c *gin.Context, err error) {
 	case isUniqueViolation(err):
 		c.JSON(http.StatusConflict, gin.H{"error": "short_name is already taken"})
 	default:
-		log.Printf("%s %s: %v", c.Request.Method, c.Request.URL.Path, err)
-		sentrygin.GetHubFromContext(c).CaptureException(err)
+		reportError(c, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 	}
+}
+
+func reportError(c *gin.Context, err error) {
+	log.Printf("%s %s: %v", c.Request.Method, c.Request.URL.Path, err)
+	sentrygin.GetHubFromContext(c).CaptureException(err)
 }
