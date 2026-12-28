@@ -1,0 +1,8 @@
+:80 {
+	root * /app/public
+
+	@backend path /api/* /ping
+	reverse_proxy @backend localhost:8080
+
+	file_server
+}

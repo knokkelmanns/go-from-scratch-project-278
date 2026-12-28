@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/getsentry/sentry-go"
@@ -41,5 +42,31 @@ func TestPanicIsReportedToSentry(t *testing.T) {
 	events := transport.Events()
 	if len(events) != 1 || events[0].Message != "test error" {
 		t.Errorf("events = %+v, want one with message %q", events, "test error")
+	}
+}
+
+func TestCORS(t *testing.T) {
+	router := setupRouter(nil, "")
+
+	preflight := httptest.NewRequest(http.MethodOptions, "/api/links/1", nil)
+	preflight.Header.Set("Origin", "http://localhost:5173")
+	preflight.Header.Set("Access-Control-Request-Method", "PUT")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, preflight)
+	if w.Code != http.StatusNoContent || !strings.Contains(w.Header().Get("Access-Control-Allow-Methods"), "PUT") {
+		t.Errorf("preflight: status = %d, headers %v", w.Code, w.Header())
+	}
+
+	for origin, want := range map[string]string{
+		"http://localhost:5173": "http://localhost:5173",
+		"https://evil.example":  "",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+		req.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if got := w.Header().Get("Access-Control-Allow-Origin"); got != want {
+			t.Errorf("origin %s: Allow-Origin = %q, want %q", origin, got, want)
+		}
 	}
 }

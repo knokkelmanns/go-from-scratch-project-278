@@ -58,7 +58,10 @@ func (h *linkHandler) list(c *gin.Context) {
 		respondError(c, err)
 		return
 	}
-	links, err := h.queries.ListLinks(c.Request.Context(), db.ListLinksParams{Limit: end - start, Offset: start})
+	links, err := h.queries.ListLinks(c.Request.Context(), db.ListLinksParams{
+		Limit:  min(end-start, math.MaxInt32-1) + 1, // end is inclusive
+		Offset: start,
+	})
 	if err != nil {
 		respondError(c, err)
 		return
@@ -68,7 +71,11 @@ func (h *linkHandler) list(c *gin.Context) {
 	for i, link := range links {
 		response[i] = h.toResponse(link)
 	}
-	c.Header("Content-Range", fmt.Sprintf("links %d-%d/%d", start, int(start)+len(links), total))
+	bounds := "*" // RFC 9110: no records in the requested range
+	if len(links) > 0 {
+		bounds = fmt.Sprintf("%d-%d", start, int(start)+len(links)-1)
+	}
+	c.Header("Content-Range", fmt.Sprintf("links %s/%d", bounds, total))
 	c.JSON(http.StatusOK, response)
 }
 
@@ -162,7 +169,7 @@ func (h *linkHandler) toResponse(link db.Link) linkResponse {
 	}
 }
 
-// parseRange reads ?range=[start,end], end is exclusive. Without it all links are returned.
+// parseRange reads ?range=[start,end], end is inclusive. Without it all links are returned.
 func parseRange(c *gin.Context) (start, end int32, ok bool) {
 	raw, exists := c.GetQuery("range")
 	if !exists {
@@ -170,7 +177,7 @@ func parseRange(c *gin.Context) (start, end int32, ok bool) {
 	}
 	var bounds []int32
 	if err := json.Unmarshal([]byte(raw), &bounds); err != nil || len(bounds) != 2 || bounds[0] < 0 || bounds[1] < bounds[0] {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "range must look like [0,10]"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "range must look like [0,9]"})
 		return 0, 0, false
 	}
 	return bounds[0], bounds[1], true

@@ -9,6 +9,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	sentrygin "github.com/getsentry/sentry-go/gin"
+	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
@@ -19,6 +20,13 @@ func setupRouter(queries *db.Queries, baseURL string) *gin.Engine {
 	router := gin.Default() // includes Logger and Recovery middleware
 	// Repanic lets gin.Recovery respond with 500 after the panic is reported
 	router.Use(sentrygin.New(sentrygin.Options{Repanic: true}))
+
+	router.Use(cors.New(cors.Config{
+		AllowOrigins:  []string{"http://localhost:5173"},
+		AllowMethods:  []string{"GET", "POST", "PUT", "DELETE"},
+		AllowHeaders:  []string{"Content-Type", "Range"},
+		ExposeHeaders: []string{"Content-Range"}, // the frontend reads the total from it
+	}))
 
 	router.GET("/ping", func(c *gin.Context) {
 		c.String(http.StatusOK, "pong")

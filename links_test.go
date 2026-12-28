@@ -125,11 +125,13 @@ func TestListLinksPagination(t *testing.T) {
 		contentRange    string
 		firstID, lastID int64
 	}{
-		{"", "links 0-11/11", 1, 11},
-		{"?range=[0,10]", "links 0-10/11", 1, 10},
-		{"?range=" + url.QueryEscape("[5, 10]"), "links 5-10/11", 6, 10},
-		{"?range=[10,20]", "links 10-11/11", 11, 11},
-		{"?range=[20,30]", "links 20-20/11", 0, 0},
+		{"", "links 0-10/11", 1, 11},
+		{"?range=[0,4]", "links 0-4/11", 1, 5},
+		{"?range=[0,10]", "links 0-10/11", 1, 11},
+		{"?range=" + url.QueryEscape("[5, 9]"), "links 5-9/11", 6, 10},
+		{"?range=[10,20]", "links 10-10/11", 11, 11},
+		{"?range=[20,30]", "links */11", 0, 0},
+		{"?range=[0,2147483647]", "links 0-10/11", 1, 11},
 	}
 	for _, tt := range tests {
 		t.Run(tt.query, func(t *testing.T) {

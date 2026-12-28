@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "scripts": {
+    "dev": "concurrently --kill-others --names api,ui \"go run .\" \"npx start-hexlet-url-shortener-frontend\""
+  },
+  "dependencies": {
+    "@hexlet/project-url-shortener-frontend": "^1.0.0"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}

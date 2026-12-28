@@ -1,3 +1,9 @@
+# Frontend package with prebuilt static files
+FROM node:24-alpine AS frontend-builder
+WORKDIR /build/frontend
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
 # Build backend
 FROM golang:1.27-alpine AS backend-builder
 RUN apk add --no-cache git
@@ -21,7 +27,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 FROM alpine:3.22
 
 # run.sh needs bash, which alpine does not ship
-RUN apk add --no-cache bash
+RUN apk add --no-cache bash caddy
 
 WORKDIR /app
 
@@ -30,9 +36,12 @@ COPY --from=backend-builder /build/app /app/bin/app
 COPY --from=backend-builder /build/code/db/migrations /app/db/migrations
 COPY --from=backend-builder /build/goose /usr/local/bin/goose
 
+COPY --from=frontend-builder /build/frontend/node_modules/@hexlet/project-url-shortener-frontend/dist /app/public
+COPY Caddyfile /app/Caddyfile
+
 COPY bin/run.sh /app/bin/run.sh
 RUN chmod +x /app/bin/run.sh
 
-EXPOSE 8080
+EXPOSE 80
 
 CMD ["/app/bin/run.sh"]
